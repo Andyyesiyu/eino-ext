@@ -105,6 +105,8 @@ func NewChatModel(ctx context.Context, config *Config) (*ChatModel, error) {
 		topK:                   config.TopK,
 		topP:                   config.TopP,
 		disableParallelToolUse: config.DisableParallelToolUse,
+		enableAutoCache:        config.EnableAutoCache,
+		extraFields:            config.ExtraFields,
 	}, nil
 }
 
@@ -173,6 +175,11 @@ type Config struct {
 	// Optional. Example: int32(40)
 	TopK *int32
 
+	// ExtraFields adds custom fields to the request body.
+	// These fields are serialized into the JSON request payload.
+	// Optional. Example: map[string]any{"metadata": map[string]any{"key": "value"}}
+	ExtraFields map[string]any
+
 	// StopSequences specifies custom stop sequences
 	// The model will stop generating when it encounters any of these sequences
 	// Optional. Example: []string{"\n\nHuman:", "\n\nAssistant:"}
@@ -184,6 +191,11 @@ type Config struct {
 	HTTPClient *http.Client `json:"http_client"`
 
 	DisableParallelToolUse *bool `json:"disable_parallel_tool_use"`
+
+	// EnableAutoCache enables automatic caching in a multi-turn conversation.
+	// The caching strategy sets separate breakpoints for tool and system messages.
+	// Additionally, a breakpoint is set on the last input message of each turn to cache the session.
+	EnableAutoCache *bool
 }
 
 type Thinking struct {
@@ -205,6 +217,8 @@ type ChatModel struct {
 	origTools              []*schema.ToolInfo
 	toolChoice             *schema.ToolChoice
 	disableParallelToolUse *bool
+	enableAutoCache        *bool
+	extraFields            map[string]any
 }
 
 func (cm *ChatModel) Generate(ctx context.Context, input []*schema.Message, opts ...model.Option) (message *schema.Message, err error) {
@@ -454,7 +468,9 @@ func (cm *ChatModel) genMessageNewParams(input []*schema.Message, opts ...model.
 	specOptions := model.GetImplSpecificOptions(&options{
 		TopK:                   cm.topK,
 		Thinking:               cm.thinking,
-		DisableParallelToolUse: cm.disableParallelToolUse}, opts...)
+		DisableParallelToolUse: cm.disableParallelToolUse,
+		EnableAutoCache:        cm.enableAutoCache,
+	}, opts...)
 
 	params := anthropic.MessageNewParams{}
 	if commonOptions.Model != nil {
@@ -491,6 +507,10 @@ func (cm *ChatModel) genMessageNewParams(input []*schema.Message, opts ...model.
 
 	if err = cm.populateInput(&params, system, msgs, specOptions); err != nil {
 		return anthropic.MessageNewParams{}, err
+	}
+
+	if len(cm.extraFields) > 0 {
+		params.SetExtraFields(cm.extraFields)
 	}
 
 	return params, nil
